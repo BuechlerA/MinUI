@@ -1297,6 +1297,12 @@ static void Menu_quit(void) {
 
 ///////////////////////////////////////
 
+#include "anim.h"
+
+// the selected entry's box art, kept between frames
+static char thumb_path[MAX_PATH];
+static SDL_Surface* thumb;
+
 int main (int argc, char *argv[]) {
 	// LOG_info("time from launch to:\n");
 	// unsigned long main_begin = SDL_GetTicks();
@@ -1484,8 +1490,9 @@ int main (int argc, char *argv[]) {
 		}
 		
 		if (dirty) {
+			anim_frame(now);
 			GFX_clear(screen);
-			
+
 			int ox;
 			int oy;
 			
@@ -1507,17 +1514,29 @@ int main (int argc, char *argv[]) {
 				tmp[0] = '\0';
 				
 				sprintf(res_path, "%s/.res/%s.png", res_root, res_name);
-				LOG_info("res_path: %s\n", res_path);
-				if (exists(res_path)) {
+				// the menu now draws every frame while it animates: load each thumbnail once, not per frame
+				if (strcmp(res_path, thumb_path)) {
+					LOG_info("res_path: %s\n", res_path);
+					strcpy(thumb_path, res_path);
+					if (thumb) SDL_FreeSurface(thumb);
+					thumb = exists(res_path) ? IMG_Load(res_path) : NULL;
+				}
+				if (thumb) {
 					had_thumb = 1;
-					SDL_Surface* thumb = IMG_Load(res_path);
 					ox = MAX(FIXED_WIDTH - FIXED_HEIGHT, (FIXED_WIDTH - thumb->w));
 					oy = (FIXED_HEIGHT - thumb->h) / 2;
 					SDL_BlitSurface(thumb, NULL, screen, &(SDL_Rect){ox,oy});
-					SDL_FreeSurface(thumb);
 				}
 			}
-			
+
+			// console silhouette behind the list (not behind box art)
+			if (!show_version) {
+				char key[32] = "";
+				if (!had_thumb) anim_watermarkKey(top, stack->count, key, sizeof(key));
+				anim_setWatermark(key);
+				if (!had_thumb) anim_drawWatermark(screen);
+			}
+
 			int ow = GFX_blitHardwareGroup(screen, show_setting);
 			
 			if (show_version) {
@@ -1585,62 +1604,119 @@ int main (int argc, char *argv[]) {
 				GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
 			}
 			else {
-				// list
+				// list: rows and pill glide toward where stock MinUI would draw them (see anim.h)
 				if (total>0) {
-					int selected_row = top->selected - top->start;
-					for (int i=top->start,j=0; i<top->end; i++,j++) {
-						Entry* entry = top->entries->items[i];
+					int rows = MAIN_ROW_COUNT;
+					int row_h = SCALE1(PILL_SIZE);
+					int list_y = SCALE1(PADDING);
+					int list_b = list_y + rows * row_h;
+					SDL_Rect area = {0, list_y, screen->w, rows * row_h};
+
+					// where the pill is headed: as wide as the selected row's text, measured as stock does
+					int pill_target;
+					{
+						Entry* entry = top->entries->items[top->selected];
 						char* entry_name = entry->name;
-						char* entry_unique = entry->unique;
-						int available_width = (had_thumb && j!=selected_row ? ox : screen->w) - SCALE1(PADDING * 2);
-						if (i==top->start && !(had_thumb && j!=selected_row)) available_width -= ow; // 
-					
-						SDL_Color text_color = COLOR_WHITE;
-					
 						trimSortingMeta(&entry_name);
-					
+						int available_width = screen->w - SCALE1(PADDING * 2);
+						if (top->selected==top->start) available_width -= ow;
 						char display_name[256];
-						int text_width = GFX_truncateText(font.large, entry_unique ? entry_unique : entry_name, display_name, available_width, SCALE1(BUTTON_PADDING*2));
-						int max_width = MIN(available_width, text_width);
-						if (j==selected_row) {
-							GFX_blitPill(ASSET_WHITE_PILL, screen, &(SDL_Rect){
-								SCALE1(PADDING),
-								SCALE1(PADDING+(j*PILL_SIZE)),
-								max_width,
-								SCALE1(PILL_SIZE)
-							});
-							text_color = COLOR_BLACK;
-						}
-						else if (entry->unique) {
-							trimSortingMeta(&entry_unique);
-							char unique_name[256];
-							GFX_truncateText(font.large, entry_unique, unique_name, available_width, SCALE1(BUTTON_PADDING*2));
-						
-							SDL_Surface* text = TTF_RenderUTF8_Blended(font.large, unique_name, COLOR_DARK_TEXT);
-							SDL_BlitSurface(text, &(SDL_Rect){
-								0,
-								0,
-								max_width-SCALE1(BUTTON_PADDING*2),
-								text->h
-							}, screen, &(SDL_Rect){
-								SCALE1(PADDING+BUTTON_PADDING),
-								SCALE1(PADDING+(j*PILL_SIZE)+4)
-							});
-						
-							GFX_truncateText(font.large, entry_name, display_name, available_width, SCALE1(BUTTON_PADDING*2));
-						}
-						SDL_Surface* text = TTF_RenderUTF8_Blended(font.large, display_name, text_color);
-						SDL_BlitSurface(text, &(SDL_Rect){
-							0,
-							0,
-							max_width-SCALE1(BUTTON_PADDING*2),
-							text->h
-						}, screen, &(SDL_Rect){
-							SCALE1(PADDING+BUTTON_PADDING),
-							SCALE1(PADDING+(j*PILL_SIZE)+4)
-						});
-						SDL_FreeSurface(text);
+						int text_width = GFX_truncateText(font.large, entry->unique ? entry->unique : entry_name, display_name, available_width, SCALE1(BUTTON_PADDING*2));
+						pill_target = MIN(available_width, text_width);
 					}
+					anim_updateList(top, stack->count, (float)pill_target);
+					AnimList* al = &anim_list;
+
+					// rows slide in one after another when a folder opens
+					float enter = (float)(anim_now - al->enter);
+					int sliding = enter < 320 + 30 * rows;
+					if (sliding) anim_busy = 1;
+
+					int first = (int)floorf(al->top) - 1;
+					int last = (int)floorf(al->top) + rows + 1;
+					if (first<0) first = 0;
+					if (last>total-1) last = total-1;
+
+					// the pill slides in with its row
+					float pill_xs = 0;
+					if (sliding) {
+						int k = MAX(0, top->selected - top->start);
+						pill_xs = (1 - ease_out((enter - 30.0f * k) / 320.0f)) * SCALE1(24);
+					}
+					SDL_Rect pill = {
+						SCALE1(PADDING) + (int)pill_xs,
+						(int)roundf(clampf(list_y + (al->pos - al->top) * row_h, list_y, list_b - row_h)),
+						(int)roundf(al->w),
+						row_h
+					};
+
+					// pass 0: every row in white. pass 1: the pill, then the rows it covers again in black, clipped to it
+					for (int pass=0; pass<2; pass++) {
+						if (pass==1) {
+							SDL_SetClipRect(screen, &area);
+							GFX_blitPill(ASSET_WHITE_PILL, screen, &pill);
+							int x0 = pill.x, x1 = pill.x + pill.w - SCALE1(BUTTON_PADDING);
+							int y0 = MAX(pill.y, list_y), y1 = MIN(pill.y + pill.h, list_b);
+							if (x1<=x0 || y1<=y0) break;
+							SDL_SetClipRect(screen, &(SDL_Rect){x0, y0, x1 - x0, y1 - y0});
+						}
+						else {
+							SDL_SetClipRect(screen, &area);
+						}
+
+						for (int i=first; i<=last; i++) {
+							float ry = list_y + (i - al->top) * row_h;
+							if (pass==1 && (ry + row_h <= pill.y || ry >= pill.y + pill.h)) continue;
+
+							// fade rows that scroll past the list's edges (not the selected one: it rises into the pill)
+							float a = 1;
+							if (i!=top->selected) {
+								if (ry < list_y) a *= clampf(1 - (list_y - ry) / row_h, 0, 1);
+								if (ry + row_h > list_b) a *= clampf(1 - (ry + row_h - list_b) / row_h, 0, 1);
+							}
+							float xs = 0;
+							if (sliding) {
+								int k = MAX(0, i - top->start);
+								float st = ease_out((enter - 30.0f * k) / 320.0f);
+								a *= st;
+								xs = (1 - st) * SCALE1(24);
+							}
+							if (a <= 0.004f) continue;
+							int alpha = (int)(a * 255 + 0.5f);
+
+							Entry* entry = top->entries->items[i];
+							char* entry_name = entry->name;
+							char* entry_unique = entry->unique;
+							int is_selected = i==top->selected;
+							int slot = i - top->start; // the row this entry rests in
+							int available_width = (had_thumb && !is_selected ? ox : screen->w) - SCALE1(PADDING * 2);
+							if (slot==0 && !(had_thumb && !is_selected)) available_width -= ow;
+
+							trimSortingMeta(&entry_name);
+
+							char display_name[256];
+							int text_width = GFX_truncateText(font.large, entry_unique ? entry_unique : entry_name, display_name, available_width, SCALE1(BUTTON_PADDING*2));
+							int max_width = MIN(available_width, text_width);
+							int tx = SCALE1(PADDING+BUTTON_PADDING) + (int)xs;
+							int ty = (int)roundf(ry) + SCALE1(4);
+							int src_w = max_width - SCALE1(BUTTON_PADDING*2);
+
+							if (!is_selected && entry->unique) {
+								if (pass==0) {
+									trimSortingMeta(&entry_unique);
+									char unique_name[256];
+									GFX_truncateText(font.large, entry_unique, unique_name, available_width, SCALE1(BUTTON_PADDING*2));
+									anim_blitText(anim_text(font.large, unique_name, COLOR_DARK_TEXT), src_w, screen, tx, ty, alpha);
+								}
+								GFX_truncateText(font.large, entry_name, display_name, available_width, SCALE1(BUTTON_PADDING*2));
+							}
+							anim_blitText(anim_text(font.large, display_name, pass ? COLOR_BLACK : COLOR_WHITE), src_w, screen, tx, ty, alpha);
+						}
+					}
+					SDL_SetClipRect(screen, NULL);
+
+					// rows scrolling up pass under the battery/wifi group: keep it on top
+					if (al->top!=(float)top->start || sliding) GFX_blitHardwareGroup(screen, show_setting);
 				}
 				else {
 					// TODO: for some reason screen's dimensions end up being 0x0 in GFX_blitMessage...
@@ -1670,8 +1746,9 @@ int main (int argc, char *argv[]) {
 				}
 			}
 
+			anim_logFrame(SDL_GetTicks() - now);
 			GFX_flip(screen);
-			dirty = 0;
+			dirty = anim_busy; // keep drawing frames until everything has settled
 		}
 		else GFX_sync();
 		
@@ -1696,6 +1773,8 @@ int main (int argc, char *argv[]) {
 	}
 	
 	if (version) SDL_FreeSurface(version);
+	if (thumb) SDL_FreeSurface(thumb);
+	anim_quit();
 
 	Menu_quit();
 	PWR_quit();

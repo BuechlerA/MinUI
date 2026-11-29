@@ -1,0 +1,25 @@
+# Background console art for the animated MinUI menu.
+# MinUI emulator tag (the part in parentheses of a Roms folder name) = icon name from
+# RetroArch's "monochrome" XMB theme (libretro/retroarch-assets, src/xmb/monochrome, CC BY 4.0).
+# Keys starting with "_" are MinUI's own root entries. Tags not listed show no art.
+_recent = history
+_collections = favorites
+_tools = settings
+GB = Nintendo - Game Boy
+GBC = Nintendo - Game Boy Color
+GBA = Nintendo - Game Boy Advance
+MGBA = Nintendo - Game Boy Advance
+SGB = Nintendo - Game Boy
+FC = Nintendo - Nintendo Entertainment System
+SFC = Nintendo - Super Nintendo Entertainment System
+SUPA = Nintendo - Super Nintendo Entertainment System
+VB = Nintendo - Virtual Boy
+PKM = Nintendo - Pokemon Mini
+SMS = Sega - Master System - Mark III
+GG = Sega - Game Gear
+MD = Sega - Mega Drive - Genesis
+PCE = NEC - PC Engine - TurboGrafx 16
+NGP = SNK - Neo Geo Pocket
+NGPC = SNK - Neo Geo Pocket Color
+PS = Sony - PlayStation
+P8 = PICO-8

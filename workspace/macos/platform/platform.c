@@ -198,7 +198,9 @@ void PLAT_setNearestNeighbor(int enabled) {
 void PLAT_setSharpness(int sharpness) {
 	// buh
 }
+static void preview_step(void);
 void PLAT_vsync(int remaining) {
+	preview_step(); // idle frames count too, so scripted keys fire on time
 	if (remaining>0) SDL_Delay(remaining);
 }
 
@@ -218,8 +220,63 @@ void PLAT_blitRenderer(GFX_Renderer* renderer) {
 	);
 }
 
+// Preview helpers (tools/preview.sh), macOS only:
+// MINUI_RECORD=<dir> saves every presented frame as <dir>/NNNNN.bmp.
+// MINUI_SCRIPT="<frame>:<key> ..." presses keys at those frame numbers (up down left right a b x y l1 r1
+// menu, hold with <key>+<frames>), "<frame>:quit" exits.
+static void preview_step(void) {
+	static int frame = 0;
+	static int release_at[256];
+	const char* rec = getenv("MINUI_RECORD");
+	if (rec) {
+		char path[512];
+		snprintf(path, sizeof(path), "%s/%05d.bmp", rec, frame);
+		SDL_SaveBMP(vid.screen, path);
+	}
+	for (int c = 0; c < 256; c++) {
+		if (release_at[c] && release_at[c]==frame) {
+			SDL_Event e = {0};
+			e.type = SDL_KEYUP;
+			e.key.keysym.scancode = c;
+			SDL_PushEvent(&e);
+			release_at[c] = 0;
+		}
+	}
+	const char* script = getenv("MINUI_SCRIPT");
+	if (script) {
+		char buf[4096];
+		snprintf(buf, sizeof(buf), "%s", script);
+		for (char* tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) {
+			int at = 0, hold = 6;
+			char key[32] = "";
+			if (sscanf(tok, "%d:%31[^+]+%d", &at, key, &hold) < 2 || at!=frame) continue;
+			if (!strcmp(key, "quit")) exit(0);
+			int code = -1;
+			if (!strcmp(key, "up")) code = CODE_UP;
+			else if (!strcmp(key, "down")) code = CODE_DOWN;
+			else if (!strcmp(key, "left")) code = CODE_LEFT;
+			else if (!strcmp(key, "right")) code = CODE_RIGHT;
+			else if (!strcmp(key, "a")) code = CODE_A;
+			else if (!strcmp(key, "b")) code = CODE_B;
+			else if (!strcmp(key, "x")) code = CODE_X;
+			else if (!strcmp(key, "y")) code = CODE_Y;
+			else if (!strcmp(key, "l1")) code = CODE_L1;
+			else if (!strcmp(key, "r1")) code = CODE_R1;
+			else if (!strcmp(key, "menu")) code = CODE_MENU;
+			if (code < 0 || code > 255) continue;
+			SDL_Event e = {0};
+			e.type = SDL_KEYDOWN;
+			e.key.keysym.scancode = code;
+			SDL_PushEvent(&e);
+			release_at[code] = frame + (hold > 0 ? hold : 1);
+		}
+	}
+	frame++;
+}
+
 void PLAT_flip(SDL_Surface* IGNORED, int ignored) {
-	
+	preview_step();
+
 	if (!vid.blit) {
 		resizeVideo(device_width,device_height,FIXED_PITCH); // !!!???
 		SDL_UpdateTexture(vid.texture,NULL,vid.screen->pixels,vid.screen->pitch);
