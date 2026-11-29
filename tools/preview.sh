@@ -15,6 +15,7 @@ rm -rf "$SD"
 mkdir -p "$SD/.system/macos/paks/Emus" "$SD/.userdata/macos" "$SD/.userdata/shared/.minui" "$SD/Tools/macos"
 cp -R "$ROOT/skeleton/SYSTEM/res" "$SD/.system/res"
 printf 'preview\nlocal\n' > "$SD/.system/version.txt"
+mkdir -p "$SD/.userdata/macos/logs"; : > "$SD/.userdata/macos/enable-anim-log" # frame-time log: logs/anim.txt
 
 game() { # game <folder> <file>...
 	dir="$SD/Roms/$1"; shift

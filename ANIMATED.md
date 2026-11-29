@@ -30,8 +30,10 @@ tools/preview.sh record  # play a scripted demo and save every frame to build/pr
 Keep the stock launcher as `/.system/miyoomini/bin/minui.elf.stock`. To go back, copy it over `minui.elf`.
 A MinUI update (`MinUI.zip`) replaces `.system`, so install again after updating.
 
-Frame timing: create an empty `/.userdata/miyoomini/enable-anim-log` and the launcher logs average and max draw time
-for every 60 animated frames to `/.userdata/miyoomini/logs/minui.txt`.
+Frame timing: create an empty `/.userdata/miyoomini/enable-anim-log` and the launcher appends one line per burst of
+animation (a glide, a scroll, a folder opening) to `/.userdata/miyoomini/logs/anim.txt`: frames, duration, average and
+max draw time, the longest gap between shown frames, and how many gaps went over 20 ms (missed 60 fps).
+Each line is flushed right away; `minui.txt` is not used because MinUI replaces it at every start.
 
 ## Credits
 

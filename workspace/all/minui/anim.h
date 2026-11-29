@@ -13,16 +13,19 @@
 
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 #define ANIM_CONSOLES_PATH RES_PATH "/consoles"
-#define ANIM_LOG_FLAG USERDATA_PATH "/enable-anim-log" // empty file: log frame times to minui.txt
+#define ANIM_LOG_FLAG USERDATA_PATH "/enable-anim-log" // empty file: log frame times to ANIM_LOG_PATH
+#define ANIM_LOG_PATH USERDATA_PATH "/logs/anim.txt"   // appended to (minui.txt is replaced at every start)
 
 ///////////////////////////////////////
 // timing
 
 static unsigned long anim_now;     // ms, this frame
 static unsigned long anim_drawn;   // ms, last frame that was drawn
-static float anim_dt = 16;         // ms since the last drawn frame
+static unsigned long anim_gap;     // ms since the last drawn frame, raw (for the log)
+static float anim_dt = 16;         // ms since the last drawn frame, for motion
 static int anim_busy;              // something is still moving: draw another frame
 
 static float clampf(float v, float lo, float hi) { return v<lo ? lo : v>hi ? hi : v; }
@@ -32,7 +35,8 @@ static float ease_out(float t) { t = clampf(t, 0, 1); float u = 1 - t; return 1 
 static void anim_frame(unsigned long now) {
 	anim_now = now;
 	// after an idle stretch the first frame counts as one normal frame, so nothing jumps
-	anim_dt = (anim_drawn && now - anim_drawn <= 50) ? (float)(now - anim_drawn) : 16;
+	anim_gap = anim_drawn ? now - anim_drawn : 0;
+	anim_dt = (anim_drawn && anim_gap <= 50) ? (float)anim_gap : 16;
 	anim_drawn = now;
 	anim_busy = 0;
 }
@@ -296,24 +300,72 @@ static void anim_updateList(Directory* dir, int depth, float pill_w) {
 
 ///////////////////////////////////////
 // optional frame-time log (touch /.userdata/miyoomini/enable-anim-log)
+//
+// One line per burst of animation (a glide, a scroll, a folder opening), appended to logs/anim.txt
+// and flushed right away, eg.
+//   12:03:41  Game Boy Advance  24 frames / 402 ms  draw avg 4.2 max 7 ms  gap max 17 ms  late 0
+// draw = work per frame before the flip; gap = time between shown frames; late = gaps over 20 ms (missed 60 fps).
 
 static int anim_log = -1;
-static int anim_log_n;
-static unsigned long anim_log_sum, anim_log_max;
+static FILE* anim_log_file;
+static int anim_log_on;            // inside a burst
+static int anim_log_n, anim_log_late;
+static unsigned long anim_log_t0, anim_log_sum, anim_log_max, anim_log_gap;
+static char anim_log_where[64];    // the list the burst started in
 
-static void anim_logFrame(unsigned long ms) {
-	if (anim_log==-1) anim_log = exists(ANIM_LOG_FLAG);
+static void anim_logOpen(void) {
+	anim_log = exists(ANIM_LOG_FLAG);
 	if (!anim_log) return;
-	anim_log_sum += ms;
-	if (ms > anim_log_max) anim_log_max = ms;
-	if (++anim_log_n==60) {
-		LOG_info("anim: 60 frames, draw avg %.1f ms, max %lu ms\n", anim_log_sum / 60.0f, anim_log_max);
-		anim_log_n = 0;
-		anim_log_sum = anim_log_max = 0;
+	anim_log_file = fopen(ANIM_LOG_PATH, "a");
+	if (!anim_log_file) { anim_log = 0; return; }
+	time_t t = time(NULL);
+	char when[32];
+	strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", localtime(&t));
+	fprintf(anim_log_file, "\n--- MinUI started %s ---\n", when);
+	fflush(anim_log_file);
+}
+
+// Call after drawing each frame, before the flip, with the ms spent so far this frame.
+static void anim_logFrame(unsigned long draw_ms) {
+	if (anim_log==-1) anim_logOpen();
+	if (!anim_log) return;
+	if (!anim_log_on) {
+		if (!anim_busy) return;
+		anim_log_on = 1;
+		anim_log_t0 = anim_now;
+		anim_log_n = anim_log_late = 0;
+		anim_log_sum = anim_log_max = anim_log_gap = 0;
+		char name[MAX_PATH];
+		char* slash = strrchr(anim_list.path, '/');
+		if (anim_list.depth<=1) snprintf(name, sizeof(name), "main list");
+		else if (prefixMatch(SDCARD_PATH "/Tools", anim_list.path)) snprintf(name, sizeof(name), "Tools");
+		else snprintf(name, sizeof(name), "%s", slash ? slash + 1 : anim_list.path);
+		char* trimmed = name;
+		trimSortingMeta(&trimmed);
+		snprintf(anim_log_where, sizeof(anim_log_where), "%s", trimmed);
 	}
+	else if (anim_gap) { // the first frame's gap is the idle time before it, not a frame time
+		if (anim_gap > anim_log_gap) anim_log_gap = anim_gap;
+		if (anim_gap > 20) anim_log_late++;
+	}
+	anim_log_n++;
+	anim_log_sum += draw_ms;
+	if (draw_ms > anim_log_max) anim_log_max = draw_ms;
+	if (anim_busy) return;
+
+	// settled: one line for the burst
+	time_t t = time(NULL);
+	char when[16];
+	strftime(when, sizeof(when), "%H:%M:%S", localtime(&t));
+	fprintf(anim_log_file, "%s  %-28.28s %3d frames / %4lu ms  draw avg %4.1f max %3lu ms  gap max %3lu ms  late %d\n",
+		when, anim_log_where, anim_log_n, anim_now - anim_log_t0, anim_log_sum / (float)anim_log_n, anim_log_max, anim_log_gap, anim_log_late);
+	fflush(anim_log_file);
+	anim_log_on = 0;
 }
 
 static void anim_quit(void) {
+	if (anim_log_file) fclose(anim_log_file);
+	anim_log_file = NULL;
 	anim_textFlush();
 	for (int i = 0; i < anim_art_count; i++) free(anim_arts[i].mask);
 	anim_art_count = 0;

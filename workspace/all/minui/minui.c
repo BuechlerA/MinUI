@@ -1746,7 +1746,7 @@ int main (int argc, char *argv[]) {
 				}
 			}
 
-			if (anim_busy) anim_logFrame(SDL_GetTicks() - now);
+			anim_logFrame(SDL_GetTicks() - now);
 			GFX_flip(screen);
 			dirty = anim_busy; // keep drawing frames until everything has settled
 		}
